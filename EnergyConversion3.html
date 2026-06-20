@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>斜面を駆け上がる物体のエネルギー保存則シミュレーション</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            background-color: #f0f2f5;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { color: #333; margin-bottom: 10px; font-size: 22px; text-align: center; }
+        .container {
+            display: flex;
+            gap: 20px;
+            max-width: 1200px;
+            width: 100%;
+        }
+        @media (max-width: 800px) {
+            .container { flex-direction: column; }
+        }
+        .controls {
+            flex: 1;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .control-group label {
+            font-weight: bold;
+            font-size: 14px;
+            color: #555;
+        }
+        .control-group input {
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        .visuals {
+            flex: 2;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        canvas {
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            width: 100%;
+            height: auto;
+        }
+        button {
+            padding: 12px;
+            background-color: #28a745;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover { background-color: #218838; }
+        .legend {
+            display: flex;
+            justify-content: space-around;
+            background: #f8f9fa;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #e9ecef;
+            font-size: 13px;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .legend-item { display: flex; align-items: center; gap: 5px; }
+        .color-box { width: 15px; height: 15px; border-radius: 3px; }
+    </style>
+</head>
+<body>
+
+    <h1>斜面を駆け上がる物体とエネルギー保存則</h1>
+    
+    <div class="container">
+        <div class="controls">
+            <div class="control-group">
+                <label for="velocity">初速度 v₀ (m/s):</label>
+                <input type="number" id="velocity" value="15" min="1" max="30" step="1">
+            </div>
+            <div class="control-group">
+                <label for="angle">斜面の傾斜角 θ (度):</label>
+                <input type="number" id="angle" value="30" min="5" max="75" step="1">
+            </div>
+            <div class="control-group">
+                <label for="mass">質量 m (kg):</label>
+                <input type="number" id="mass" value="2.0" min="0.1" max="10" step="0.1">
+            </div>
+            <div class="control-group">
+                <label for="friction">動摩擦係数 μ:</label>
+                <input type="number" id="friction" value="0.2" min="0" max="1" step="0.01">
+            </div>
+            <button id="startBtn">シミュレーション開始</button>
+            
+            <div class="legend">
+                <div class="legend-item"><div class="color-box" style="background: #dc3545;"></div>運動エネルギー (K)</div>
+                <div class="legend-item"><div class="color-box" style="background: #28a745;"></div>位置エネルギー (U)</div>
+                <div class="legend-item"><div class="color-box" style="background: #ffc107;"></div>摩擦熱損失 (W)</div>
+                <div class="legend-item"><div class="color-box" style="background: #007bff;"></div>総エネルギー</div>
+            </div>
+        </div>
+
+        <div class="visuals">
+            <canvas id="simCanvas" width="700" height="350"></canvas>
+            <canvas id="graphCanvas" width="700" height="250"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const simCanvas = document.getElementById('simCanvas');
+        const simCtx = simCanvas.getContext('2d');
+        const graphCanvas = document.getElementById('graphCanvas');
+        const graphCtx = graphCanvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+
+        const g = 9.81; 
+        const dt = 0.01; 
+
+        let s, v, t; 
+        let mass, mu, thetaRad;
+        let initialEnergy;
+        let totalFrictionWork;
+        let animationFrameId;
+        let history = [];
+        let isRunning = false;
+        
+        let maxHeight = 0;
+        let reachedMax = false; 
+        
+        // ★ 戻ってきたときの速度を記録する変数
+        let finalReturnSpeed = null; 
+
+        const originX = 80;
+        const originY = simCanvas.height - 50;
+        let scale = 15; 
+
+        function initSimulation() {
+            const v0 = parseFloat(document.getElementById('velocity').value);
+            const thetaDeg = parseFloat(document.getElementById('angle').value);
+            thetaRad = thetaDeg * Math.PI / 180;
+            mass = parseFloat(document.getElementById('mass').value);
+            mu = parseFloat(document.getElementById('friction').value);
+
+            s = 0;
+            v = v0;
+            t = 0;
+            totalFrictionWork = 0;
+            history = [];
+            
+            maxHeight = 0;
+            reachedMax = false;
+            
+            // ★ 初期化
+            finalReturnSpeed = null;
+
+            const initialK = 0.5 * mass * v0 * v0;
+            initialEnergy = initialK; 
+
+            const accUp = g * (Math.sin(thetaRad) + mu * Math.cos(thetaRad));
+            const maxS = (v0 * v0) / (2 * accUp);
+            scale = Math.min(35, (simCanvas.width - 150) / (maxS * Math.cos(thetaRad)));
+
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            isRunning = true;
+            update();
+        }
+
+        function update() {
+            if (!isRunning) return;
+
+            const N = mass * g * Math.cos(thetaRad);
+            let frictionForce = 0;
+            let acceleration = 0;
+
+            const currentHeight = s * Math.sin(thetaRad);
+
+            if (v > 0.01) {
+                frictionForce = mu * N;
+                acceleration = -g * Math.sin(thetaRad) - (frictionForce / mass);
+                maxHeight = currentHeight;
+            } else {
+                if (!reachedMax) {
+                    reachedMax = true;
+                    maxHeight = currentHeight; 
+                }
+
+                const gravityPull = mass * g * Math.sin(thetaRad); 
+                const maxStaticFriction = mu * N; 
+
+                if (gravityPull > maxStaticFriction) {
+                    frictionForce = -mu * N; 
+                    acceleration = -g * Math.sin(thetaRad) - (frictionForce / mass);
+                } else {
+                    v = 0;
+                    acceleration = 0;
+                    isRunning = false;
+                    // 斜面上で止まって戻ってこないパターン
+                    finalReturnSpeed = "斜面上で静止（戻りなし）";
+                }
+            }
+
+            const oldV = v;
+            v += acceleration * dt;
+            s += ((oldV + v) / 2) * dt; 
+            t += dt;
+
+            const ds = Math.abs(((oldV + v) / 2) * dt);
+            if (Math.abs(oldV) > 0.001) {
+                totalFrictionWork += Math.abs(mu * N) * ds;
+            }
+
+            // ★ 下端に戻ってきた瞬間の判定
+            if (s < 0) {
+                s = 0;
+                // 戻ってきたときの速度（向きは下向きでマイナスなので、絶対値を取って速さとして記録）
+                finalReturnSpeed = Math.abs(oldV).toFixed(2) + " m/s";
+                v = 0;
+                isRunning = false;
+            }
+
+            const K = 0.5 * mass * v * v;
+            const h = s * Math.sin(thetaRad); 
+            const U = mass * g * h;
+            const Total = K + U + totalFrictionWork;
+
+            history.push({ t, K, U, W: totalFrictionWork, Total });
+
+            drawSimulation();
+            drawGraph();
+
+            if (isRunning) {
+                animationFrameId = requestAnimationFrame(update);
+            }
+        }
+
+        function drawSimulation() {
+            simCtx.clearRect(0, 0, simCanvas.width, simCanvas.height);
+
+            // 斜面の描画
+            simCtx.strokeStyle = '#6c757d';
+            simCtx.lineWidth = 3;
+            simCtx.beginPath();
+            simCtx.moveTo(originX, originY);
+            const endX = originX + 500;
+            const endY = originY - 500 * Math.tan(thetaRad);
+            simCtx.lineTo(endX, endY);
+            simCtx.stroke();
+
+            // 地面の描画
+            simCtx.strokeStyle = '#dee2e6';
+            simCtx.lineWidth = 2;
+            simCtx.beginPath();
+            simCtx.moveTo(0, originY);
+            simCtx.lineTo(originX, originY);
+            simCtx.stroke();
+
+            const currentX = originX + s * Math.cos(thetaRad) * scale;
+            const currentY = originY - s * Math.sin(thetaRad) * scale;
+
+            simCtx.save();
+            simCtx.translate(currentX, currentY);
+            simCtx.rotate(-thetaRad);
+            simCtx.fillStyle = '#007bff';
+            simCtx.fillRect(-15, -15, 30, 15);
+            simCtx.strokeStyle = '#333';
+            simCtx.lineWidth = 1;
+            simCtx.strokeRect(-15, -15, 30, 15);
+            simCtx.restore();
+
+            // テキスト情報
+            simCtx.fillStyle = '#333';
+            simCtx.font = '14px sans-serif';
+            simCtx.fillText(`時間: ${t.toFixed(2)} 秒`, 20, 30);
+            simCtx.fillText(`斜面上の位置: ${s.toFixed(2)} m`, 20, 50);
+            simCtx.fillText(`速度: ${v.toFixed(2)} m/s`, 20, 70);
+            simCtx.fillText(`現在の高さ: ${(s * Math.sin(thetaRad)).toFixed(2)} m`, 20, 90);
+            
+            // 最高到達点の高さ
+            if (maxHeight > 0) {
+                simCtx.fillStyle = '#28a745'; // 緑色
+                simCtx.font = 'bold 14px sans-serif';
+                simCtx.fillText(`★ 最高到達点の高さ: ${maxHeight.toFixed(2)} m`, 20, 120);
+            }
+
+            // ★ 戻ってきたときの速度を表示
+            if (finalReturnSpeed !== null) {
+                simCtx.fillStyle = '#dc3545'; // 赤色
+                simCtx.font = 'bold 14px sans-serif';
+                simCtx.fillText(`🏁 戻ってきた時の速度: ${finalReturnSpeed}`, 20, 145);
+            }
+        }
+
+        function drawGraph() {
+            graphCtx.clearRect(0, 0, graphCanvas.width, graphCanvas.height);
+            
+            const padding = 40;
+            const graphWidth = graphCanvas.width - padding * 2;
+            const graphHeight = graphCanvas.height - padding * 2;
+
+            // 軸
+            graphCtx.strokeStyle = '#333';
+            graphCtx.lineWidth = 1.5;
+            graphCtx.beginPath();
+            graphCtx.moveTo(padding, padding);
+            graphCtx.lineTo(padding, graphCanvas.height - padding);
+            graphCtx.lineTo(graphCanvas.width - padding, graphCanvas.height - padding);
+            graphCtx.stroke();
+
+            graphCtx.fillStyle = '#333';
+            graphCtx.font = '11px sans-serif';
+            graphCtx.fillText("時間 (s)", graphCanvas.width - padding, graphCanvas.height - padding + 15);
+            
+            graphCtx.save();
+            graphCtx.translate(padding - 10, padding);
+            graphCtx.rotate(-Math.PI/2);
+            graphCtx.fillText("エネルギー (J)", 0, 0);
+            graphCtx.restore();
+
+            if (history.length === 0) return;
+
+            const maxE = initialEnergy * 1.1;
+            const maxT = Math.max(3, t);
+
+            function getX(time) { return padding + (time / maxT) * graphWidth; }
+            function getY(energy) { return graphCanvas.height - padding - (energy / maxE) * graphHeight; }
+
+            function drawLine(dataKey, color) {
+                graphCtx.strokeStyle = color;
+                graphCtx.lineWidth = 2;
+                graphCtx.beginPath();
+                graphCtx.moveTo(getX(history[0].t), getY(history[0][dataKey]));
+                for (let i = 1; i < history.length; i++) {
+                    graphCtx.lineTo(getX(history[i].t), getY(history[i][dataKey]));
+                }
+                graphCtx.stroke();
+            }
+
+            drawLine('K', '#dc3545');   // 運動
+            drawLine('U', '#28a745');   // 位置
+            drawLine('W', '#ffc107');   // 摩擦熱
+            drawLine('Total', '#007bff'); // 総和
+        }
+
+        startBtn.addEventListener('click', initSimulation);
+
+        simCtx.fillStyle = '#6c757d';
+        simCtx.font = '15px sans-serif';
+        simCtx.fillText('パラメーターを設定し、「シミュレーション開始」を押してください。', 120, 160);
+        drawGraph();
+    </script>
+</body>
+</html>
